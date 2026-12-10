@@ -13,11 +13,64 @@
     <link rel="apple-touch-icon" href="https://lazis-sa.org/logo-lazis.png">
     <meta name="theme-color" content="#0F3D2E">
 
-    <!-- Google Tag Manager (GTM-K8LZLQZ4) -->
+    <!-- First-Party Attribution & Click-ID Persistence (GCLID/WBRAID/GBRAID/FBCLID + External ID) -->
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
+      window.__zmGenEventId = function(prefix) {
+        return (prefix || 'zm') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+      };
+      (function() {
+        var KEYS = ['gclid','wbraid','gbraid','fbclid','utm_source','utm_medium','utm_campaign','utm_content','utm_term','angle'];
+        var store = {};
+        try {
+          var saved = localStorage.getItem('zm_attr_v1');
+          if (saved) store = JSON.parse(saved) || {};
+        } catch(e) {}
+        var params = new URLSearchParams(window.location.search);
+        var changed = false;
+        KEYS.forEach(function(k) {
+          var v = params.get(k);
+          if (v) { store[k] = v; changed = true; }
+        });
+        if (!store.ext_id) {
+          var uid = 'zm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+          try {
+            if (window.crypto && crypto.randomUUID) uid = 'zm_' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+          } catch(e) {}
+          store.ext_id = uid;
+          changed = true;
+        }
+        if (store.fbclid && !document.cookie.match(/(?:^|;\s*)_fbc=/)) {
+          var fbcVal = 'fb.1.' + Date.now() + '.' + store.fbclid;
+          document.cookie = '_fbc=' + encodeURIComponent(fbcVal) + '; path=/; max-age=7776000; SameSite=Lax';
+          store.fbc = fbcVal;
+          changed = true;
+        }
+        if (changed) {
+          store.updated_at = Date.now();
+          try { localStorage.setItem('zm_attr_v1', JSON.stringify(store)); } catch(e) {}
+        }
+        window.__zmAttr = store;
+        window.__zmPageViewId = window.__zmGenEventId('pv');
+        window.dataLayer.push({
+          event: 'zm_attribution_ready',
+          event_id: window.__zmPageViewId,
+          external_id: store.ext_id,
+          gclid: store.gclid || '',
+          wbraid: store.wbraid || '',
+          gbraid: store.gbraid || '',
+          fbclid: store.fbclid || '',
+          utm_source: store.utm_source || '',
+          utm_medium: store.utm_medium || '',
+          utm_campaign: store.utm_campaign || '',
+          utm_content: store.utm_content || '',
+          angle: store.angle || ''
+        });
+      })();
     </script>
+
+    <!-- Google Tag Manager (GTM-K8LZLQZ4) -->
     <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
     new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
     j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
@@ -35,8 +88,10 @@
     t.src=v;s=b.getElementsByTagName(e)[0];
     s.parentNode.insertBefore(t,s)}(window, document,'script',
     'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '1348134807336234');
-    fbq('track', 'PageView');
+    fbq('init', '1348134807336234', {
+      external_id: (window.__zmAttr && window.__zmAttr.ext_id) ? window.__zmAttr.ext_id : undefined
+    });
+    fbq('track', 'PageView', {}, { eventID: window.__zmPageViewId });
     </script>
     <noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1348134807336234&ev=PageView&noscript=1" alt=""/></noscript>
     <!-- End Meta Pixel Code -->
@@ -2050,13 +2105,21 @@
         renderFields(type);
         recalc();
 
-        if (typeof fbq === 'function') {
-            fbq('track', 'ViewContent', {
-                content_name: TYPE_META[type].label,
-                content_category: 'Zakat Maal'
-            });
-        }
         if (shouldScroll) {
+            const vcId = genEventId('vc');
+            if (typeof fbq === 'function') {
+                fbq('track', 'ViewContent', {
+                    content_name: TYPE_META[type].label,
+                    content_category: 'Zakat Maal',
+                    content_ids: [type],
+                    content_type: 'product'
+                }, { eventID: vcId });
+            }
+            pushDataLayer('zakat_type_view', {
+                event_id: vcId,
+                zakat_type: type,
+                zakat_label: TYPE_META[type].label
+            });
             document.getElementById('kalkulator-zakat').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
     };
@@ -2170,6 +2233,7 @@
 
         tweenRupiah(STATE.amount);
         updateWaLink();
+        scheduleCalculatedSignal();
     };
 
     window.updateNiatName = function() {
@@ -2223,72 +2287,203 @@
         if (heroConsultBtn) heroConsultBtn.href = consultUrl;
     }
 
+    function genEventId(prefix) {
+        return typeof window.__zmGenEventId === 'function'
+            ? window.__zmGenEventId(prefix)
+            : (prefix || 'zm') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    }
+
+    function getAttrPayload() {
+        const a = window.__zmAttr || {};
+        return {
+            external_id: a.ext_id || '',
+            gclid: a.gclid || '',
+            wbraid: a.wbraid || '',
+            gbraid: a.gbraid || '',
+            fbclid: a.fbclid || '',
+            utm_source: a.utm_source || '',
+            utm_medium: a.utm_medium || '',
+            utm_campaign: a.utm_campaign || '',
+            utm_content: a.utm_content || '',
+            angle: a.angle || ''
+        };
+    }
+
+    function pushDataLayer(eventName, payload) {
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(Object.assign({ event: eventName }, getAttrPayload(), payload || {}));
+    }
+
+    let calcSignalTimer = null;
+    let lastCalcSig = '';
+    function scheduleCalculatedSignal() {
+        if (!STATE.isWajib || STATE.amount <= 0) return;
+        const sig = `${STATE.type}:${STATE.amount}`;
+        if (sig === lastCalcSig) return;
+        clearTimeout(calcSignalTimer);
+        calcSignalTimer = setTimeout(() => {
+            lastCalcSig = sig;
+            const eid = genEventId('calc');
+            if (typeof fbq === 'function') {
+                fbq('trackCustom', 'ZakatCalculated', {
+                    zakat_type: STATE.type,
+                    content_name: TYPE_META[STATE.type].label,
+                    currency: 'IDR',
+                    value: STATE.amount
+                }, { eventID: eid });
+            }
+            pushDataLayer('zakat_calculated', {
+                event_id: eid,
+                zakat_type: STATE.type,
+                zakat_label: TYPE_META[STATE.type].label,
+                is_wajib: true,
+                value: STATE.amount,
+                currency: 'IDR'
+            });
+        }, 900);
+    }
+
     function buildPembayaranResmiUrl() {
         const base = 'https://kreatf.id/pembayaran-resmi-lazis-sultan-agung';
         const q = new URLSearchParams();
         q.set('program', 'Zakat Maal & Penghasilan');
         if (STATE.amount > 0) q.set('nominal', String(STATE.amount));
         if (STATE.muzakkiName) q.set('nama', STATE.muzakkiName);
+        const attr = window.__zmAttr || {};
+        ['gclid','wbraid','gbraid','fbclid','utm_source','utm_medium','utm_campaign','utm_content','utm_term','angle','ext_id'].forEach(k => {
+            if (attr[k]) q.set(k, attr[k]);
+        });
         return `${base}?${q.toString()}`;
     }
 
     window.trackPembayaranResmi = function(src) {
-        const val = STATE.amount > 0 ? STATE.amount : 100000;
+        const hasCalc = STATE.amount > 0;
+        const val = hasCalc ? STATE.amount : 100000;
+        const eid = genEventId('ic');
         if (typeof fbq === 'function') {
             fbq('track', 'InitiateCheckout', {
                 content_name: `Pembayaran Resmi (${src}) - ${TYPE_META[STATE.type].label}`,
                 content_category: 'Zakat Maal',
+                content_ids: [STATE.type],
+                content_type: 'product',
+                num_items: 1,
                 currency: 'IDR',
                 value: val
-            });
+            }, { eventID: eid });
         }
-        window.dataLayer.push({ event: 'pembayaran_resmi_redirect', source: src, zakat_type: STATE.type, value: val, currency: 'IDR' });
+        const dlPayload = {
+            event_id: eid,
+            source: src,
+            zakat_type: STATE.type,
+            value: val,
+            is_estimated: !hasCalc,
+            currency: 'IDR',
+            ecommerce: {
+                currency: 'IDR',
+                value: val,
+                items: [{ item_id: STATE.type, item_name: TYPE_META[STATE.type].label, item_category: 'Zakat Maal', price: val, quantity: 1 }]
+            }
+        };
+        pushDataLayer('begin_checkout', dlPayload);
+        pushDataLayer('pembayaran_resmi_redirect', dlPayload);
     };
 
     window.proceedToPayment = function() {
-        const val = STATE.amount > 0 ? STATE.amount : 100000;
+        const hasCalc = STATE.amount > 0;
+        const val = hasCalc ? STATE.amount : 100000;
+        const eid = genEventId('ic');
         if (typeof fbq === 'function') {
             fbq('track', 'InitiateCheckout', {
                 content_name: TYPE_META[STATE.type].label,
                 content_category: 'Zakat Maal',
+                content_ids: [STATE.type],
+                content_type: 'product',
+                num_items: 1,
                 currency: 'IDR',
                 value: val
-            });
+            }, { eventID: eid });
         }
-        window.dataLayer.push({ event: 'initiate_zakat_checkout', zakat_type: STATE.type, value: val, currency: 'IDR' });
+        const dlPayload = {
+            event_id: eid,
+            source: 'calc_cta',
+            zakat_type: STATE.type,
+            value: val,
+            is_estimated: !hasCalc,
+            currency: 'IDR',
+            ecommerce: {
+                currency: 'IDR',
+                value: val,
+                items: [{ item_id: STATE.type, item_name: TYPE_META[STATE.type].label, item_category: 'Zakat Maal', price: val, quantity: 1 }]
+            }
+        };
+        pushDataLayer('begin_checkout', dlPayload);
+        pushDataLayer('initiate_zakat_checkout', dlPayload);
         window.location.href = buildPembayaranResmiUrl();
     };
 
     window.trackWaConfirm = function() {
-        const val = STATE.amount > 0 ? STATE.amount : 100000;
+        const hasCalc = STATE.amount > 0;
+        const val = hasCalc ? STATE.amount : 100000;
+        const eid = genEventId('lead');
         if (typeof fbq === 'function') {
             fbq('track', 'Lead', {
-                content_name: `Konfirmasi Zakat QRIS - ${TYPE_META[STATE.type].label}`,
+                content_name: `Konfirmasi Zakat - ${TYPE_META[STATE.type].label}`,
+                content_category: 'Zakat Maal',
                 currency: 'IDR',
                 value: val
-            });
+            }, { eventID: eid });
             fbq('trackCustom', 'CustomDonate', {
                 program: 'Zakat Maal',
                 zakat_type: STATE.type,
                 value: val,
                 currency: 'IDR'
-            });
+            }, { eventID: genEventId('cd') });
         }
-        window.dataLayer.push({ event: 'zakat_wa_confirm', zakat_type: STATE.type, value: val, currency: 'IDR' });
+        pushDataLayer('zakat_wa_confirm', { event_id: eid, zakat_type: STATE.type, value: val, is_estimated: !hasCalc, currency: 'IDR' });
     };
 
     window.trackWaLead = function(src) {
-        const val = STATE.amount > 0 ? STATE.amount : 100000;
+        // Tier-1 Micro-Signal: WA Consult uses Contact + low baseline VBB value (Rp 1.000) to prevent Andromeda/Smart Bidding shallow-click pollution
+        const microVal = 1000;
+        const eid = genEventId('wa');
         if (typeof fbq === 'function') {
-            fbq('track', 'Lead', { content_name: src, currency: 'IDR', value: val });
-            fbq('track', 'Contact', { content_name: src, currency: 'IDR', value: val });
+            fbq('track', 'Contact', {
+                content_name: src,
+                content_category: 'WA Konsultasi Zakat',
+                currency: 'IDR',
+                value: microVal
+            }, { eventID: eid });
         }
-        window.dataLayer.push({ event: 'zakat_wa_consult', source: src, zakat_type: STATE.type, value: val, currency: 'IDR' });
+        pushDataLayer('zakat_wa_consult', {
+            event_id: eid,
+            source: src,
+            zakat_type: STATE.type,
+            estimated_zakat: STATE.amount || 0,
+            value: microVal,
+            currency: 'IDR'
+        });
     };
 
     window.trackSelectAction = function(src) {
-        window.dataLayer.push({ event: 'cta_click', cta_source: src });
+        pushDataLayer('cta_click', { event_id: genEventId('cta'), cta_source: src });
     };
+
+    // Scroll Depth Engagement Signal (50% & 75% for IAB / Demand Gen EVC diagnostics)
+    (function initScrollSignals() {
+        const fired = {};
+        function onScroll() {
+            const docH = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1);
+            const pct = Math.round((window.scrollY / docH) * 100);
+            [50, 75].forEach(t => {
+                if (pct >= t && !fired[t]) {
+                    fired[t] = true;
+                    pushDataLayer('zakat_scroll_depth', { event_id: genEventId('scr'), scroll_percent: t });
+                }
+            });
+            if (fired[50] && fired[75]) window.removeEventListener('scroll', onScroll);
+        }
+        window.addEventListener('scroll', onScroll, { passive: true });
+    })();
 
     // Scroll-Triggered Sticky WA Dock (Permission UX — appears after scrolling past Hero CTA)
     const stickyBar = document.getElementById('stickyBar');
@@ -2386,6 +2581,16 @@
             iframe.src = `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&rel=0&modestbranding=1`;
             modal.classList.add('active');
             document.body.style.overflow = 'hidden';
+            const vidEid = genEventId('vid');
+            if (typeof fbq === 'function') {
+                fbq('track', 'ViewContent', {
+                    content_type: 'video',
+                    content_name: title || id,
+                    content_ids: [id],
+                    content_category: 'Video Penyaluran Zakat'
+                }, { eventID: vidEid });
+            }
+            pushDataLayer('zakat_video_play', { event_id: vidEid, video_id: id, video_title: title || id });
         }
     };
 
